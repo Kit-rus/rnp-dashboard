@@ -654,6 +654,11 @@ function lamodaRows(from,to,opts){
   for(let cur=new Date(from+'T00:00:00'),e=new Date(end+'T00:00:00');cur<=e;cur.setDate(cur.getDate()+1)){
     dates.push(`${cur.getFullYear()}-${String(cur.getMonth()+1).padStart(2,'0')}-${String(cur.getDate()).padStart(2,'0')}`);
   }
+  for(const [model,snaps] of Object.entries(stk)){
+    if((opts.model&&model!==opts.model)||!catOk(model))continue;
+    const openingStock=snaps.findLast(([d])=>d<from);
+    if(openingStock?.[1]>0||snaps.some(([d,q])=>inR(d)&&q>0))mk(model,from);
+  }
   // модель с планом на месяц периода показываем, даже если по ней ещё нет заказов (иначе её план выпадает из итогов)
   if(typeof LAMODA_PLAN!=='undefined'){
     for(const [py,pm,pmodel] of LAMODA_PLAN){
@@ -714,7 +719,36 @@ async function loadMonthData(mp,year,month){
     if(batch.length<pageSize) break;
     offset+=pageSize;
   }
-  return all;
+  return addStockRows(all,mp_db,start,end);
+}
+
+// Вьюха возвращает остаток только на датах, где есть строка daily_metrics.
+async function addStockRows(rows,marketplace,start,end){
+  const key=(article,date)=>JSON.stringify([article,date]);
+  const existing=new Set(rows.map(r=>key(r.seller_article,r.date)));
+  const stock=new Map();
+  const fields='snapshot_date,qty_available,articles!inner(seller_article,marketplace_id,category,name,photo_url)';
+  const url=`${SB_URL}/rest/v1/stock_snapshots?select=${fields}&articles.marketplace=eq.${marketplace}`+
+    `&snapshot_date=gte.${start}&snapshot_date=lte.${end}&qty_available=neq.0&order=id`;
+  const pageSize=1000;
+  for(let offset=0;;offset+=pageSize){
+    const response=await fetch(`${url}&limit=${pageSize}&offset=${offset}`,{
+      headers:{apikey:SB_ANON,Authorization:`Bearer ${authToken()}`},
+    });
+    if(!response.ok)throw new Error(`Не удалось загрузить остатки (${response.status})`);
+    const batch=await response.json();
+    for(const snapshot of batch){
+      const article=snapshot.articles;
+      const date=snapshot.snapshot_date;
+      const id=key(article.seller_article,date);
+      if(existing.has(id))continue;
+      const row=stock.get(id)||{...article,marketplace,date,stock_qty:0};
+      row.stock_qty+=Number(snapshot.qty_available)||0;
+      stock.set(id,row);
+    }
+    if(batch.length<pageSize)break;
+  }
+  return rows.concat([...stock.values()].filter(r=>r.stock_qty>0));
 }
 
 // ─── Visibility rules loading ─────────────────────────────────
@@ -919,18 +953,11 @@ function isArticleVisible(art){
     const ly=rule.last_visible_year, lm=rule.last_visible_month;
     if(CYEAR>ly||(CYEAR===ly&&CMONTH>lm)) return false;
   }
-  // 2. Авто-скрытие: нет заказов за весь просматриваемый месяц И нет плана —
-  // если план стоит (даже при 0 факте — это и есть сигнал "не продаём то,
-  // что запланировали"), артикул всё равно должен быть виден. 24.09.2026.
-  const totalOrd=Object.values(art.days).reduce((s,d)=>s+(d.ord||0),0);
-  const hasPlan=(art.plan_ord||0)>0||(art.plan_buy||0)>0||(art.plan_rev||0)>0;
-  // Подтверждённая продажа/возврат за месяц — тоже сигнал "артикул живой": заказ мог быть
-  // сделан раньше, а продажа (по financial_transactions) попала в этот месяц. Без этой
-  // проверки такой артикул скрывался, и строка "Итого" недосчитывала его продажи против
-  // верхних показателей кабинета (05.11.2026: WB, 3 шт. в ноябре и 3 шт. в октябре).
-  const hasSales=Object.values(art.days).some(d=>(d.sls||0)!==0||(d.rev||0)!==0||(d.ret||0)!==0);
-  if(totalOrd===0&&!hasPlan&&!hasSales) return false;
-  return true;
+  if(art.plan_ord>0||art.plan_buy>0||art.plan_rev>0)return true;
+  return Object.values(art.days).some(d=>
+    d.stockQty>0||d.ord>0||d.sls||d.rev||d.ret||
+    d.totalShows>0||d.cardVisits>0||d.shows>0||d.clicks>0||d.cart>0
+  );
 }
 
 async function loadAvailableMonths(mp){
