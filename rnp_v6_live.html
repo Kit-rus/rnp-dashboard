@@ -431,6 +431,7 @@ td.spark-td:hover,td.trend-cell:hover{background:var(--color-background-secondar
 </div>
 </div><!-- /top-part -->
 
+<div id="ozon-settlement-note" hidden style="padding:6px 12px;color:var(--color-text-secondary);font-size:11px"></div>
 <div class="tbl-wrap">
   <div id="tbl-container" style="padding:20px;color:#999;font-size:12px">Загрузка...</div>
 </div>
@@ -1079,7 +1080,7 @@ function buildArticles(rows){
       }
     }
     if(!map[k])map[k]={
-      name:k,cat:r.category||'',days:{},
+      name:k,cat:r.category||'',marketplace:r.marketplace,days:{},
       marketplace_id:r.marketplace_id||null,
       photo_url:r.photo_url||null,
       plan_ord:r.plan_orders_qty||0,
@@ -1362,11 +1363,81 @@ async function attachCardVisits(rows,mp,year,month){
   }catch(e){console.warn('card_visits не загружены:',e.message);}
 }
 
+const OZON_SETTLEMENT_START='2026-12-01';
+
+async function applyOzonSettlements(rows,start,end){
+  if(end<OZON_SETTLEMENT_START||!rows.length)return 0;
+  const first=start>OZON_SETTLEMENT_START?start:OZON_SETTLEMENT_START;
+  const key=(article,date)=>JSON.stringify([article,date]);
+  const byDay=new Map();
+  const postingCounts=new Map();
+  const fields='date,shipment_id,transaction_type,gross_revenue,to_seller,logistics,articles!inner(seller_article)';
+  const url=`${SB_URL}/rest/v1/financial_transactions?select=${fields}&articles.marketplace=eq.ozon`+
+    `&date=gte.${first}&date=lte.${end}&source=neq.api_dup&transaction_type=in.(Продажа,Возврат)&order=id`;
+  const pageSize=1000;
+  for(let offset=0;;offset+=pageSize){
+    const r=await fetch(`${url}&limit=${pageSize}&offset=${offset}`,{
+      headers:{apikey:SB_ANON,Authorization:`Bearer ${authToken()}`},
+    });
+    if(!r.ok)throw new Error(`Не удалось загрузить начисления Ozon (${r.status})`);
+    const batch=await r.json();
+    for(const entry of batch){
+      if(entry.gross_revenue===null)continue;
+      const article=entry.articles.seller_article;
+      const id=key(article,entry.date);
+      if(!byDay.has(id))byDay.set(id,[]);
+      const posting=JSON.stringify([entry.date,entry.transaction_type,entry.shipment_id]);
+      byDay.get(id).push({entry,posting});
+      postingCounts.set(posting,(postingCounts.get(posting)||0)+1);
+    }
+    if(batch.length<pageSize)break;
+  }
+  let incomplete=0;
+  const monthTotals=new Map();
+  for(const row of rows){
+    if(row.date<first)continue;
+    const entries=byDay.get(key(row.seller_article,row.date));
+    if(!entries){
+      if(Number(row.ft_rev_day)||Number(row.commission_day))incomplete++;
+      continue;
+    }
+    if(entries.some(({entry,posting})=>entry.to_seller===null||!entry.shipment_id||postingCounts.get(posting)!==1)){
+      incomplete++;
+      continue;
+    }
+    // В РНП выручка по цене продавца. Удержание на этой базе восстанавливаем из выплаты.
+    const gross=entries.reduce((sum,{entry})=>sum+Number(entry.gross_revenue),0);
+    if(Math.abs(gross-Number(row.ft_rev_day||0))>0.01){incomplete++;continue;}
+    const old=Number(row.commission_day)||0;
+    row.commission_day=Math.round(entries.reduce((sum,{entry})=>
+      sum+Number(entry.gross_revenue)-Number(entry.to_seller)-Number(entry.logistics||0),0)*100)/100;
+    const period=key(row.seller_article,row.date.slice(0,7));
+    monthTotals.set(period,(monthTotals.get(period)||0)+row.commission_day-old);
+  }
+  for(const row of rows){
+    const delta=monthTotals.get(key(row.seller_article,row.date.slice(0,7)));
+    if(delta!==undefined)row.commission_sum=Math.round(((Number(row.commission_sum)||0)+delta)*100)/100;
+  }
+  return incomplete;
+}
+
 async function reloadData(){
   showLoading(true);
+  const settlementNote=document.getElementById('ozon-settlement-note');
+  settlementNote.hidden=true;
   try {
     const rows=await loadMonthData(CMP,CYEAR,CMONTH);
     await attachCardVisits(rows,CMP,CYEAR,CMONTH);
+    const month=`${CYEAR}-${String(CMONTH).padStart(2,'0')}`;
+    if(CMP==='oz'&&month>=OZON_SETTLEMENT_START.slice(0,7)){
+      const end=`${month}-${new Date(CYEAR,CMONTH,0).getDate()}`;
+      const incomplete=await applyOzonSettlements(rows,`${month}-01`,end);
+      const missingCosts=rows.reduce((sum,r)=>sum+(!Number(r.cogs)&&r.confirmed_qty>0?Number(r.confirmed_qty):0),0);
+      settlementNote.textContent='Комиссия Ozon приведена к цене продавца по данным о выплате.'+
+        (incomplete?` Есть начисления без полной разбивки (${incomplete}). ЧП предварительная.`:'')+
+        (missingCosts?` По ${missingCosts} ед. нет себестоимости. ЧП предварительная.`:'');
+      settlementNote.hidden=false;
+    }
     console.log(`reloadData: got ${rows.length} rows`);
     const mpColor={wb:'#CB11AB',oz:'#005bff',lm:'#2b2b2b'}[CMP]||'#005bff';
     DATA[CMP]=rows.length?{
@@ -1476,14 +1547,13 @@ function getV(art,day,metric){
   // не пересчитываем его тут через d.clicks/d.shows (это давало рассинхрон, когда
   // shows одно время тянулись из органической воронки, а clicks — из ad_stats).
   if(metric==='ctr')    return d.ctr||0;
-  // Комиссия и логистика привязаны к ПРОДАЖЕ (выкупу), не к заказу — без выкупа в этот
-  // день списаний по факту не было, даже если в d.comm/d.logi что-то попало из файла.
-  if(metric==='comm')   return d.sls>0?d.comm:0;
-  if(metric==='commPct')return d.sls>0&&d.ftrev>0?parseFloat((d.comm/d.ftrev*100).toFixed(1)):0;
-  if(metric==='logi')   return d.sls>0?d.logi:0;
-  if(metric==='logiPct')return d.sls>0&&d.ftrev>0?parseFloat((d.logi/d.ftrev*100).toFixed(1)):0;
-  // Эквайринг — тот же принцип, что комиссия/логистика: привязан к продаже, не к заказу.
-  if(metric==='acq')    return d.sls>0?(d.acq||0):0;
+  // У Ozon возврат и отдельная услуга могут начисляться в день без продаж.
+  const expensesDue=art.marketplace==='ozon'||d.sls>0;
+  if(metric==='comm')   return expensesDue?d.comm:0;
+  if(metric==='commPct')return expensesDue&&d.ftrev>0?parseFloat((d.comm/d.ftrev*100).toFixed(1)):0;
+  if(metric==='logi')   return expensesDue?d.logi:0;
+  if(metric==='logiPct')return expensesDue&&d.ftrev>0?parseFloat((d.logi/d.ftrev*100).toFixed(1)):0;
+  if(metric==='acq')    return expensesDue?(d.acq||0):0;
   // ЧП% дня = полная формула (выручка−себестоимость−реклама−комиссия−логистика−эквайринг)/выручка,
   // НЕ упрощённая (выручка−реклама)/выручка — та давала фейковые 100% в дни без рекламы
   // (нашли на реальном кейсе: манишка, 0 руб. рекламы в тот день -> старая формула = 100%).
@@ -1491,7 +1561,7 @@ function getV(art,day,metric){
   if(metric==='profit'){
     if(!(d.rev>0)||!(art.cogs>0))return 0;
     const cogs=art.cogs*d.sls;
-    const platform=d.sls>0?(d.comm+d.logi+(d.acq||0)):0;
+    const platform=expensesDue?(d.comm+d.logi+(d.acq||0)):0;
     const np=d.rev-cogs-d.spend-platform;
     return parseFloat((np/d.rev*100).toFixed(1));
   }
@@ -2041,7 +2111,7 @@ async function loadTrendData(){
     :(ozModel
       ?`seller_article=like.${encodeURIComponent(TREND.sellerArticle)}*`
       :`seller_article=eq.${encodeURIComponent(TREND.sellerArticle)}`);
-  const cols='date,orders_qty,confirmed_qty,confirmed_sum,spend,ad_shows,clicks,commission_day,logistics_day,acquiring_day,ft_rev_day,cogs'+(ozModel?',seller_article':'');
+  const cols='date,orders_qty,confirmed_qty,confirmed_sum,spend,ad_shows,clicks,commission_day,logistics_day,acquiring_day,ft_rev_day,cogs'+(mp_db==='ozon'?',seller_article':'');
   const baseUrl=`${SB_URL}/rest/v1/v_daily_dashboard?marketplace=eq.${mp_db}&${filter}&date=gte.${TREND.dateFrom}&date=lte.${TREND.dateTo}&select=${cols}&order=date`;
   const pageSize=1000;let all=[];let offset=0;
   while(true){
@@ -2053,6 +2123,7 @@ async function loadTrendData(){
     offset+=pageSize;
   }
   TREND.rawRows=ozModel?all.filter(x=>colorModel(x.seller_article)===TREND.sellerArticle):all;
+  if(mp_db==='ozon')await applyOzonSettlements(TREND.rawRows,TREND.dateFrom,TREND.dateTo);
   buildTrendBuckets();
 }
 
@@ -2502,6 +2573,7 @@ function render(){
     // Подитоги по категории за каждый день
     // Для %-метрик суммировать нельзя — считаем из сумм ₽
     const catDayTotals=CM==='all'?null:days.map(day=>{
+      if(CMP==='oz'&&CM==='profit')return calcStats(arts,[day]).profit;
       if(CM==='commPct'||CM==='logiPct'){
         const num=arts.reduce((s,art)=>s+getV(art,day,CM==='commPct'?'comm':'logi'),0);
         const den=arts.reduce((s,art)=>{const d=art.days[day.d];return s+(d&&!day.off?d.ftrev:0);},0);
@@ -2549,7 +2621,7 @@ function render(){
 
     // Взвешенное среднее commission_pct по сумме комиссии
     const _cpArts=arts.filter(a=>a.commission_pct>0&&a.commission_sum>0);
-    const catCommPct=_cpArts.length>0
+    const catCommPct=CMP!=='oz'&&_cpArts.length>0
       ? (_cpArts.reduce((s,a)=>s+a.commission_pct*a.commission_sum,0)/_cpArts.reduce((s,a)=>s+a.commission_sum,0)).toFixed(1)
       : (catGross>0?(catComm/catGross*100).toFixed(1):null);
 
@@ -2698,7 +2770,7 @@ function render(){
       const acq  = factAcq;
       const logi = factLogi;
       const gross = factGross;
-      const commPct = art.commission_pct > 0 ? art.commission_pct.toFixed(1) : (gross > 0 ? (comm / gross * 100).toFixed(1) : null);
+      const commPct = CMP!=='oz'&&art.commission_pct>0 ? art.commission_pct.toFixed(1) : (gross > 0 ? (comm / gross * 100).toFixed(1) : null);
       const acqPct  = gross > 0 ? (acq  / gross * 100).toFixed(1) : null;
       const logiPct = gross > 0 ? (logi / gross * 100).toFixed(1) : null;
       // План по комиссии/логистике — из %% плана (art.plan_comm_pct/plan_logi_pct,
@@ -2809,7 +2881,8 @@ function render(){
       if(CM==='all'){
         html+=`<td class="all-cell${day.off?' off-day':''}">${day.off?'—':compactDayValuesHTML(dayTotalsAll[di],totalPlanAgg,1,daysInMonth,true)}</td>`;
       }else{
-        html+=`<td class="${day.off?' off-day':''}" style="text-align:center">${day.off?'—':fmtV(dayTotals[di],CM)}</td>`;
+        const v=CMP==='oz'&&['profit','commPct','logiPct'].includes(CM)?statValueForMetric(calcStats(displayArts,[day]),CM):dayTotals[di];
+        html+=`<td class="${day.off?' off-day':''}" style="text-align:center">${day.off?'—':fmtV(v,CM)}</td>`;
       }
     });
   });
