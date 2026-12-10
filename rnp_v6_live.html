@@ -752,12 +752,13 @@ async function loadMonthData(mp,year,month){
 // Вьюха возвращает остаток только на датах, где есть строка daily_metrics.
 async function addStockRows(rows,marketplace,start,end){
   const key=(article,date)=>JSON.stringify([article,date]);
-  const existing=new Set(rows.map(r=>key(r.seller_article,r.date)));
+  const existing=new Map(rows.map(r=>[key(r.seller_article,r.date),r]));
   const stock=new Map();
-  const fields='snapshot_date,qty_available,articles!inner(seller_article,marketplace_id,category,name,photo_url)';
+  const fields='snapshot_date,qty_available,articles!inner(seller_article,marketplace_id,category,name,photo_url,created_at)';
   const url=`${SB_URL}/rest/v1/stock_snapshots?select=${fields}&articles.marketplace=eq.${marketplace}`+
-    `&snapshot_date=gte.${start}&snapshot_date=lte.${end}&qty_available=neq.0&order=id`;
+    `&snapshot_date=gte.${start}&snapshot_date=lte.${end}&order=id`;
   const pageSize=1000;
+  let latestDate='';
   for(let offset=0;;offset+=pageSize){
     const response=await fetch(`${url}&limit=${pageSize}&offset=${offset}`,{
       headers:{apikey:SB_ANON,Authorization:`Bearer ${authToken()}`},
@@ -767,15 +768,27 @@ async function addStockRows(rows,marketplace,start,end){
     for(const snapshot of batch){
       const article=snapshot.articles;
       const date=snapshot.snapshot_date;
+      if(date>latestDate)latestDate=date;
       const id=key(article.seller_article,date);
-      if(existing.has(id))continue;
       const row=stock.get(id)||{...article,marketplace,date,stock_qty:0};
       row.stock_qty+=Number(snapshot.qty_available)||0;
       stock.set(id,row);
     }
     if(batch.length<pageSize)break;
   }
-  return rows.concat([...stock.values()].filter(r=>r.stock_qty>0));
+  const monthStart=Date.parse(`${start}T00:00:00+03:00`);
+  const snapshotEnd=Date.parse(`${latestDate}T00:00:00+03:00`)+86400000;
+  const stockOnly=[];
+  for(const [id,row] of stock){
+    if(row.stock_qty<=0)continue;
+    const target=existing.get(id)||row;
+    const created=Date.parse(row.created_at);
+    if(row.date===latestDate&&created>=monthStart&&created<snapshotEnd){
+      target.has_new_stock=true;
+    }
+    if(target===row)stockOnly.push(row);
+  }
+  return rows.concat(stockOnly);
 }
 
 // ─── Visibility rules loading ─────────────────────────────────
@@ -980,11 +993,11 @@ function isArticleVisible(art){
     const ly=rule.last_visible_year, lm=rule.last_visible_month;
     if(CYEAR>ly||(CYEAR===ly&&CMONTH>lm)) return false;
   }
-  if(art.plan_ord>0||art.plan_buy>0||art.plan_rev>0)return true;
-  return Object.values(art.days).some(d=>
-    d.stockQty>0||d.ord>0||d.sls||d.rev||d.ret||
-    d.totalShows>0||d.cardVisits>0||d.shows>0||d.clicks>0||d.cart>0
-  );
+  if(art.plan_ord>0||art.plan_buy>0||art.plan_rev>0||art.hasNewStock)return true;
+  const days=Object.values(art.days);
+  const totalOrd=days.reduce((sum,day)=>sum+(day.ord||0),0);
+  const hasSales=days.some(day=>day.sls||day.rev||day.ret);
+  return totalOrd!==0||hasSales;
 }
 
 async function loadAvailableMonths(mp){
@@ -1128,6 +1141,7 @@ function buildArticles(rows){
       ft_gross_rev:parseFloat(r.ft_gross_rev)||0,
       cogs:parseFloat(r.cogs)||0,
     };
+    if(r.has_new_stock)map[k].hasNewStock=true;
     const dd=r.date.slice(8,10);
     const dayObj={
       // "Заказы" — ВАЛОВОЕ число (активные + отменённые), как в отчёте "по данным
@@ -2510,20 +2524,24 @@ function render(){
   const daysInMonth=new Date(CYEAR,CMONTH,0).getDate();
   const periodDays=days.length;
   // ── Применяем фильтр видимости ────────────────────────────
-  const visibleArts=d.articles.filter(a=>isArticleVisible(a));
-  const hiddenArts =d.articles.filter(a=>!isArticleVisible(a));
-  const displayArts=SHOW_HIDDEN?d.articles:(visibleArts.length?visibleArts:d.articles);
+  const visibleArts=d.articles.filter(isArticleVisible);
+  const hiddenCount=d.articles.length-visibleArts.length;
+  const displayArts=SHOW_HIDDEN?d.articles:visibleArts;
 
   // Обновляем кнопку скрытых артикулов
   const btn=document.getElementById('btn-hidden-toggle');
   if(btn){
-    if(hiddenArts.length){
+    if(hiddenCount){
       btn.style.display='';
-      btn.textContent=SHOW_HIDDEN?`👁️ Скрыть исключённые (${hiddenArts.length})`:`🚫 Скрытых: ${hiddenArts.length}`;
+      btn.textContent=SHOW_HIDDEN?`👁️ Скрыть исключённые (${hiddenCount})`:`🚫 Скрытых: ${hiddenCount}`;
       btn.style.color=SHOW_HIDDEN?'var(--color-text-warning)':'var(--color-text-tertiary)';
     }else{
       btn.style.display='none';
     }
+  }
+  if(!displayArts.length){
+    document.getElementById('tbl-container').innerHTML='<p style="padding:20px;color:#999;font-size:12px">Нет видимых артикулов за этот месяц</p>';
+    return;
   }
 
   const allVals=[];
