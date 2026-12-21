@@ -733,19 +733,50 @@ async function loadMonthData(mp,year,month){
   // даже если в URL стоит limit=5000 — при сортировке по category это тихо обрезало
   // алфавитно последние категории (напр. "Шубы" пропадали целиком при большом месяце).
   // Поэтому пагинируем сами через offset, пока не придёт страница короче pageSize.
-  const baseUrl=`${SB_URL}/rest/v1/v_daily_dashboard?marketplace=eq.${mp_db}&date=gte.${start}&date=lte.${end}&order=category,seller_article,date`;
+  const baseUrl=`${SB_URL}/rest/v1/v_daily_dashboard?marketplace=eq.${mp_db}&order=date,seller_article,category`;
   const pageSize=1000;
-  let all=[];
-  let offset=0;
-  while(true){
-    const url=`${baseUrl}&limit=${pageSize}&offset=${offset}`;
-    const r=await fetch(url,{headers:{'apikey':SB_ANON,'Authorization':`Bearer ${SB_ANON}`}});
-    if(!r.ok){const t=await r.text();throw new Error(`loadMonthData ${r.status}: ${t}`);}
-    const batch=await r.json();
-    all=all.concat(batch);
-    if(batch.length<pageSize) break;
-    offset+=pageSize;
+  let retries=0, splits=0;
+  const maxRetries=2, maxSplits=4;
+  const dayMs=86400000;
+  const isoDay=ms=>new Date(ms).toISOString().slice(0,10);
+
+  async function loadRange(lo,hi) {
+    const rows=[];
+    for(let offset=0;;offset+=pageSize) {
+      const url=`${baseUrl}&date=gte.${isoDay(lo)}&date=lte.${isoDay(hi)}&limit=${pageSize}&offset=${offset}`;
+      let batch;
+      for(let attempt=0;;attempt++) {
+        const r=await fetch(url,{headers:{'apikey':SB_ANON,'Authorization':`Bearer ${SB_ANON}`}});
+        if(r.ok){batch=await r.json();break;}
+        const t=await r.text();
+        let code; try{code=JSON.parse(t).code;}catch{}
+        if(r.status!==500||code!=='57014'){
+          throw new Error(`loadMonthData ${r.status}: ${t}`);
+        }
+        if(attempt===0&&retries<maxRetries){
+          retries++;
+          await new Promise(resolve=>setTimeout(resolve,1500));
+          continue;
+        }
+        if(hi-lo<3*dayMs||splits>=maxSplits){
+          throw new Error('База не успела загрузить все данные. Повторите чуть позже. (57014)');
+        }
+        splits++;
+        const mid=lo+Math.floor((hi-lo)/dayMs/2)*dayMs;
+        // Restart the failed date range from scratch; never append partial rows.
+        const first=await loadRange(lo,mid);
+        const second=await loadRange(mid+dayMs,hi);
+        return first.concat(second);
+      }
+      for(const row of batch)rows.push(row);
+      if(batch.length<pageSize)return rows;
+    }
   }
+  const all=await loadRange(Date.parse(start),Date.parse(end));
+  // Sort locally before grouping; the API serves pages in date order.
+  const collator=new Intl.Collator('ru');
+  const cmp=(a,b)=>a===b?0:a==null?1:b==null?-1:collator.compare(a,b)||(a<b?-1:1);
+  all.sort((a,b)=>cmp(a.category,b.category)||cmp(a.seller_article,b.seller_article)||cmp(a.date,b.date));
   return addStockRows(all,mp_db,start,end);
 }
 
