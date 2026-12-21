@@ -137,7 +137,7 @@ td.lbl2{text-align:left;max-width:280px;overflow:hidden;text-overflow:ellipsis}
     <div class="card"><div id="tbl" class="loading">Загрузка…</div></div>
     <div class="note">Самовыкупы / блогеры / инструменты менеджера — ручной ввод в таблицу <code>manual_expenses</code> (marketplace, month, category: самовыкупы|блогеры|инструменты, amount). Пока не заполнено — строки показывают 0. Разбивка по категориям для них не считается (нет source-данных по категориям).</div>
     <div class="note">Выручка после СПП — из файла «Заказы» (OZON убрал это поле из API 12.11.2025), сопоставляется по номеру отправления. Покрытие частичное — см. «сопоставлено» под строкой; разбивки по категориям для СПП нет.</div>
-    <div class="note">«Прибыль МП» и «ЧП» пока совпадают: постоянные расходы и налог/УСН сознательно не включены в отчёт (нет источника данных) — как только появятся, ЧП станет отдельной строкой ниже.</div>
+    <div class="note">ЧП в этом отчёте — результат по маркетплейсу. Налоги и общие расходы бизнеса в него не включены: для них нет источника.</div>
   </div>
 
   <!-- ── ABC-анализ ──────────────────────────────────────── -->
@@ -159,10 +159,12 @@ td.lbl2{text-align:left;max-width:280px;overflow:hidden;text-overflow:ellipsis}
     </div>
     <div id="abc-summary" class="summary"></div>
     <div class="card"><div id="abc-tbl" class="loading">Выбери период и нажми «Построить»</div></div>
+    <div class="note">В ABC показывается результат по товару; расходы кабинета без артикула учитываются только в сводном ФО.</div>
     <div class="note">Цветомодель — артикул без размера (всё до последнего «/»). Выручка/себестоимость/комиссия/логистика — фактические данные за выбранный период (не месячный агрегат).</div>
   </div>
 </div>
 
+<script type="application/json" id="fo-accrual-totals">{"version":2,"periods":{"week":{"2026-12-07":{"through":"2026-12-13","total":[144321099,84952000,-6430529,2255631,13228389,8226200,0,9626172,2137662,115277574,201,38,2,0],"categories":{"Без привязки к товару":[0,0,0,0,0,472,0,3690900,1737162,-5428534,0,0,0,0],"Джемперы":[3232985,1750000,34649,51212,338730,159687,0,99948,16500,2532259,12,0,0,0],"Жилеты":[43696273,21280000,-330239,637277,3084307,1776002,0,1644811,68800,36815315,67,11,0,0],"Кардиганы":[7816615,3862000,-307865,103636,796263,506807,0,307031,53400,6357343,30,5,0,0],"Куртки":[20772531,9760000,222627,275615,2929170,1908996,0,767256,115500,14553367,22,4,0,0],"Манишки":[5601569,3150000,59509,55404,388395,237424,0,230445,13000,4617392,12,3,0,0],"Пальто":[0,0,0,-14863,105302,78837,0,30000,18600,-217876,1,1,2,0],"Пуховики":[0,0,0,0,22334,24800,0,0,0,-47134,0,0,0,0],"Шубы искусственные":[63201126,45150000,-6109210,1147350,5537155,3521885,0,2855781,113200,56134965,57,14,0,0],"Палантины":[0,0,0,0,26733,11290,0,0,1500,-39523,0,0,0,0]}},"2026-12-14":{"through":"2026-12-20","total":[123619194,73032200,-2855546,2213123,12483292,8279694,0,8933455,2150954,92414222,168,36,0,0],"categories":{"Без привязки к товару":[0,0,0,0,62204,55200,0,3985712,1688354,-5791470,0,0,0,0],"Джемперы":[3994458,2195200,42810,53621,416234,231083,0,165204,30000,3055506,20,5,0,0],"Жилеты":[31413171,15580000,-483645,571299,2814933,1758288,0,1145036,64300,25542960,47,6,0,0],"Кардиганы":[5103528,2317000,54696,89553,733750,500140,0,232086,52500,3440803,22,7,0,0],"Куртки":[6064987,4460000,-1620725,188847,3195963,2291607,0,400080,191900,1417315,12,4,0,0],"Манишки":[5566279,3150000,60179,75540,293180,151407,0,210390,11200,4764383,11,2,0,0],"Палантины":[752060,180000,8060,6069,57132,9920,0,23250,1000,646629,1,0,0,0],"Пальто":[0,0,0,0,46015,59800,0,0,1000,-106815,0,0,0,0],"Пуховики":[0,0,0,0,21252,12494,0,0,0,-33746,0,0,0,0],"Шубы искусственные":[70724711,45150000,-916921,1228194,4842629,3209755,0,2771697,110700,59478657,55,12,0,0]}}},"month":{"2026-12-01":{"through":"2026-12-20","total":[423650597,259290200,-32501957,7030815,37073778,23107906,0,28685437,8434926,351819692,598,110,6,0],"categories":{"Без привязки к товару":[0,0,0,0,62204,55672,0,10894142,7312926,-18324944,0,0,0,0],"Джемперы":[12107780,6565200,129764,152745,1266610,678175,0,416028,61500,9402958,50,5,0,0],"Жилеты":[119000041,58900000,-2782567,1936216,9134955,5573489,0,4466037,197100,100474811,181,26,0,0],"Кардиганы":[23729566,11445000,-456386,315936,2627227,1688250,0,944436,171900,18438203,92,18,0,0],"Куртки":[39543986,19620000,-1261918,659351,7496303,4877263,0,1605309,329400,25838278,48,9,3,0],"Манишки":[16120284,9100000,172764,222511,995000,551464,0,613290,44700,13520555,32,6,0,0],"Пальто":[970400,0,10400,-970,272456,206401,0,60000,24600,397513,2,1,3,0],"Шубы искусственные":[210725366,153300000,-28329588,3727907,15072807,9418281,0,9641270,290300,200904389,191,45,0,0],"Палантины":[1453174,360000,15574,17119,102630,21210,0,44925,2500,1249216,2,0,0,0],"Пуховики":[0,0,0,0,43586,37701,0,0,0,-81287,0,0,0,0]}}}},"categories":["Без привязки к товару","Джемперы","Жилеты","Кардиганы","Куртки","Манишки","Палантины","Пальто","Пуховики","Шубы искусственные"]}</script>
 <script>
 const SB_URL='https://lxmewaxdkjvpkoaoghxp.supabase.co';
 const SB_ANON='sb_publishable_Txyv_RuL8aR6OIACwPH1Hg_bKmqu6FA';
@@ -895,6 +897,41 @@ function sectionRow(label, nCols){
 
 let RAW_ROWS=[], RAW_CATROWS=[], RAW_DK='month', RAW_FMT=fmtMonth;
 
+// Канонический источник Ozon: подписанные начисления, а не процент от цены.
+const FO_ACCRUALS=(()=>{try {
+  const x=JSON.parse(document.getElementById('fo-accrual-totals').textContent);
+  return x.version===2&&x.periods&&Array.isArray(x.categories)?x:null;
+} catch{return null;}})();
+const FO_KEYS=['revenue','cogs','commission','acquiring','forward','reverse','storage','ads','other','net','sales','returns','missingCost','missingSku'];
+function foPeriodEnd(mode,key){
+  const d=new Date(key+'T00:00:00Z');
+  if(mode==='week')d.setUTCDate(d.getUTCDate()+6);
+  else d.setUTCMonth(d.getUTCMonth()+1,0);
+  return d.toISOString().slice(0,10);
+}
+function foOzonLive(mode,key,category=null){
+  if(key<(mode==='week'?'2026-12-07':'2026-12-01'))return undefined;
+  const packet=FO_ACCRUALS?.periods[mode]?.[key];
+  if(!packet)return null;
+  const through=packet.through;
+  const sum=category===null?packet.total:((Object.hasOwn(packet.categories,category)?packet.categories[category]:null)||Array(FO_KEYS.length).fill(0));
+  if(!Array.isArray(sum)||sum.length!==FO_KEYS.length||!sum.every(Number.isSafeInteger))return null;
+  const result=Object.fromEntries(FO_KEYS.map((k,i)=>[k,i<10?sum[i]/100:sum[i]]));
+  const net=sum[0]-sum[2]-sum[3]-sum[4]-sum[5]-sum[6]-sum[7]-sum[8];
+  if(net!==sum[9])return null;
+  return {...result,through};
+}
+
+// Итоги закрытых отчётов WB без SKU. Хранение за 7–13 уже в отдельной загрузке.
+const FO_WB_44119_CABINET=new Map([['2026-12-07',[0,900000]],['2026-12-14',[183638,2000000]]]);
+let FO_WB_WEEK_14_STORAGE=null;
+function foWb44119Extra(mode,key,baseStorage){
+  const values=mode==='week'?(FO_WB_44119_CABINET.get(key)||[0,0]):(key==='2026-12-01'?[183638,2900000]:[0,0]);
+  const comparable=mode==='week'?baseStorage:FO_WB_WEEK_14_STORAGE;
+  return {storage:comparable===0?values[0]/100:0,withholding:values[1]/100,
+          storageNeedsCheck:values[0]!==0&&comparable!==0};
+}
+
 async function load(){
   document.getElementById('tbl').innerHTML='<div class="loading">Загрузка…</div>';
   try{
@@ -902,10 +939,16 @@ async function load(){
     const viewBase = PERIOD==='week' ? 'v_weekly_finance' : 'v_monthly_finance';
     const fmtPeriod = PERIOD==='week' ? fmtWeek : fmtMonth;
     const limit = PERIOD==='week' ? 260 : 60;
-    const [rows, catRows] = await Promise.all([
+    const requestMp=MP;
+    const [rows, catRows, wbStorageWeek] = await Promise.all([
       sbGet(`${viewBase}?marketplace=eq.${MP}&order=${dk}.asc&limit=${limit}`),
       sbGet(`${viewBase}_category?marketplace=eq.${MP}&order=${dk}.asc,category.asc&limit=${limit*20}`),
+      requestMp==='wb'&&dk==='month'
+        ?sbGet('v_weekly_finance?marketplace=eq.wb&week=eq.2026-12-14&select=week,storage').catch(()=>null)
+        :Promise.resolve(null),
     ]);
+    if(MP!==requestMp||PERIOD!==(dk==='week'?'week':'month'))return;
+    FO_WB_WEEK_14_STORAGE=wbStorageWeek?.length===1&&wbStorageWeek[0].storage!=null?Number(wbStorageWeek[0].storage):null;
     RAW_ROWS=rows; RAW_CATROWS=catRows; RAW_DK=dk; RAW_FMT=fmtPeriod;
     if(!rows.length){
       document.getElementById('tbl').innerHTML='<span class="muted">Нет данных за период.</span>';
@@ -947,7 +990,9 @@ function renderTable(){
     const num = f => rows.map(r=>parseFloat(r[f])||0);
 
     // ── Категории: сортируем по суммарной выручке за период (крупные — сверху) ──
-    const catNames=[...new Set(catRows.map(r=>r.category))];
+    const ledger=MP==='ozon'?monthKeys.map(k=>foOzonLive(dk,k)):null;
+    const liveCatNames=ledger&&FO_ACCRUALS?FO_ACCRUALS.categories:[];
+    const catNames=[...new Set([...catRows.map(r=>r.category),...liveCatNames])];
     const catRevTotal={};
     for(const c of catNames) catRevTotal[c]=catRows.filter(r=>r.category===c).reduce((s,r)=>s+(parseFloat(r.revenue)||0),0);
     catNames.sort((a,b)=>catRevTotal[b]-catRevTotal[a]);
@@ -969,26 +1014,34 @@ function renderTable(){
     const ordersInt = rows.map(r=>parseInt(r.orders_qty)||0);
     const buyoutsInt = rows.map(r=>parseInt(r.buyouts_qty)||0);
     const returnsInt = rows.map(r=>parseInt(r.returns_qty)||0);
-    const revenue  = num('revenue');
-    const cogs     = num('cogs');
-    const m1       = revenue.map((v,i)=>v-cogs[i]);
+    const pick=(name,old)=>old.map((v,i)=>ledger&&ledger[i]!==undefined?(ledger[i]===null?null:ledger[i][name]):v);
+    const revenue  = pick('revenue',num('revenue'));
+    const cogs     = num('cogs').map((v,i)=>ledger&&ledger[i]!==undefined?(ledger[i]&&!ledger[i].missingCost&&!ledger[i].missingSku?ledger[i].cogs:null):v);
+    const m1       = revenue.map((v,i)=>v===null||cogs[i]===null?null:v-cogs[i]);
     const sourceCommission = num('commission_sum');
-    const charges=MP==='ozon'?rows.map((r,i)=>foOzonCharge(dk,r[dk],null,revenue[i],sourceCommission[i])):null;
+    const charges=MP==='ozon'?rows.map((r,i)=>{
+      if(ledger[i]===undefined)return foOzonCharge(dk,r[dk],null,revenue[i],sourceCommission[i]);
+      const expense=ledger[i]===null?null:ledger[i].commission;
+      return {raw:expense,withholding:expense,expense};
+    }):null;
     const commission=charges?charges.map(x=>x.raw):sourceCommission;
     const platformCharge=charges?charges.map(x=>x.expense):commission;
-    const acquiring   = num('acquiring_sum');
-    const logiTo      = num('logistics_to');
-    const logiFrom     = num('logistics_from');
-    const storage      = num('storage');
-    const m2 = m1.map((v,i)=>platformCharge[i]===null?null:v-platformCharge[i]-acquiring[i]-logiTo[i]-logiFrom[i]-storage[i]);
-    const adSpend  = num('ad_spend');
+    const acquiring   = pick('acquiring',num('acquiring_sum'));
+    const logiTo      = pick('forward',num('logistics_to'));
+    const logiFrom    = pick('reverse',num('logistics_from'));
+    const wbExtras=MP==='wb'?monthKeys.map((k,i)=>foWb44119Extra(dk,k,num('storage')[i])):null;
+    const storage     = pick('storage',num('storage')).map((v,i)=>wbExtras?v+wbExtras[i].storage:v);
+    const m2 = m1.map((v,i)=>v===null||platformCharge[i]===null?null:v-platformCharge[i]-acquiring[i]-logiTo[i]-logiFrom[i]-storage[i]);
+    const adSpend  = pick('ads',num('ad_spend'));
     const selfBuy  = num('self_buy');
     const bloggers = num('bloggers');
     const tools    = num('tools');
     const m3 = m2.map((v,i)=>v===null?null:v-adSpend[i]-selfBuy[i]-bloggers[i]-tools[i]);
-    const otherDed = num('other_deductions');
-    const warehouse = num('warehouse_cost');
-    const finalP = m3.map((v,i)=>v===null?null:v-otherDed[i]-warehouse[i]);
+    const otherDed = pick('other',num('other_deductions')).map((v,i)=>wbExtras?v+wbExtras[i].withholding:v);
+    const warehouse = num('warehouse_cost').map((v,i)=>ledger&&ledger[i]!==undefined?null:v);
+    const finalP = m3.map((v,i)=>v===null||(wbExtras&&wbExtras[i].storageNeedsCheck)?null:v-otherDed[i]-(warehouse[i]||0));
+    // Keep official sales/returns on the same ledger basis as Ozon P&L without changing orders.
+    if(ledger)ledger.forEach((v,i)=>{if(v){buyoutsInt[i]=v.sales-v.returns;returnsInt[i]=v.returns;}});
 
     // ── СПП / чек / выкупаемость (нужны заранее — идут в блок "Объём") ──
     const buyoutPct = ordersInt.map((o,i)=>o>0?(buyoutsInt[i]/o*100):null);
@@ -997,6 +1050,7 @@ function renderTable(){
     // orders_qty уже валовое само по себе — cancels_qty не прибавляем (см. коммент выше).
     const catOrdersInt = byCatInt('orders_qty');
     const catBuyoutsInt = byCatInt('buyouts_qty');
+    if(ledger)for(const c of catNames)catBuyoutsInt[c]=monthKeys.map((k,i)=>{const a=ledger[i]?foOzonLive(dk,k,c):null;return a?a.sales-a.returns:catInt(c,'buyouts_qty')[i];});
     const catBuyoutPct = {};
     for(const c of catNames){
       catBuyoutPct[c] = catOrdersInt[c].map((o,i)=>o>0 ? (catBuyoutsInt[c][i]/o*100) : null);
@@ -1014,22 +1068,34 @@ function renderTable(){
     // выглядеть НИЖЕ после-СПП чисто из-за разных знаменателей — не сама СПП тут ни при чём.
     const avgCheckOur = qtyMatched.map((v,i)=>v>0?revMatched[i]/v:null);
 
-    const catRevenue = byCat('revenue'); // база для %% строк-категорий (своя выручка, не общая по МП)
+    const catLedger={};
+    for(const c of catNames)catLedger[c]=ledger?monthKeys.map((k,i)=>ledger[i]?(foOzonLive(dk,k,c)):ledger[i]):null;
+    const catPick=(name,field)=>Object.fromEntries(catNames.map(c=>[c,catKey(c,field).map((v,i)=>{
+      if(!catLedger[c]||catLedger[c][i]===undefined)return v;
+      const x=catLedger[c][i];
+      return !x||(name==='cogs'&&(x.missingCost||x.missingSku))?null:x[name];
+    })]));
+    const catRevenue = catPick('revenue','revenue');
     const catRevAfter = byCat('revenue_after_spp');
     const catRevMatched = byCat('revenue_matched');
     const catQtyMatched = byCatInt('qty_matched');
 
     // ── Итого переменные расходы МП (комиссия+эквайринг+логистика туда/обратно+хранение) ──
-    const catCommission = byCat('commission_sum');
+    const catCommission = catPick('commission','commission_sum');
     const catWithholding={};
-    const catAcquiring  = byCat('acquiring_sum');
-    const catLogiTo     = byCat('logistics_to');
-    const catLogiFrom   = byCat('logistics_from');
-    const catStorage    = byCat('storage');
-    const varCostsMP = platformCharge.map((v,i)=>v===null?null:v+acquiring[i]+logiTo[i]+logiFrom[i]+storage[i]);
+    const catAcquiring  = catPick('acquiring','acquiring_sum');
+    const catLogiTo     = catPick('forward','logistics_to');
+    const catLogiFrom   = catPick('reverse','logistics_from');
+    const catStorage    = catPick('storage','storage');
+    const varCostsMP = platformCharge.map((v,i)=>v===null||(wbExtras&&wbExtras[i].storageNeedsCheck)?null:v+acquiring[i]+logiTo[i]+logiFrom[i]+storage[i]);
+    if(wbExtras&&wbExtras.some(x=>x.storage))catStorage['Расходы кабинета без артикула']=wbExtras.map(x=>x.storage);
     const catVarCostsMP = {};
     for(const c of catNames){
-      const catCharges=charges?monthKeys.map((key,i)=>foOzonCharge(dk,key,c,catRevenue[c][i],catCommission[c][i])):null;
+      const catCharges=charges?monthKeys.map((key,i)=>{
+        if(ledger[i]===undefined)return foOzonCharge(dk,key,c,catRevenue[c][i],catCommission[c][i]);
+        const expense=catCommission[c][i];
+        return {raw:expense,withholding:expense,expense};
+      }):null;
       if(catCharges){
         catCommission[c]=catCharges.map(x=>x.raw);
         catWithholding[c]=catCharges.map(x=>x.withholding);
@@ -1054,7 +1120,7 @@ function renderTable(){
     // ── 1. Объём ──
     h+=sectionRow('Объём', nCols);
     h+=metricBlock('Заказы, шт', ordersInt, catOrdersInt, {fmt:'int'});
-    h+=metricBlock('Продажи (выкупы), шт', buyoutsInt, byCatInt('buyouts_qty'), {fmt:'int'});
+    h+=metricBlock('Продажи (выкупы), шт', buyoutsInt, catBuyoutsInt, {fmt:'int'});
     h+=`<tr><td class="lbl">Возвраты, шт</td>${returnsInt.map(v=>`<td>${v}</td>`).join('')}</tr>`;
     h+=metricBlock('Выкупаемость, %', buyoutPct, catBuyoutPct, {fmt:'pct'});
     h+=metricBlock('Средний чек наш (до СПП), ₽', avgCheckOur, catAvgOur);
@@ -1064,25 +1130,26 @@ function renderTable(){
 
     // ── 2. Выручка ──
     h+=sectionRow('Выручка', nCols);
-    h+=metricBlock('Выручка (до СПП)', revenue, byCat('revenue'));
+    h+=metricBlock(MP==='ozon'?'Выручка по финансовому отчёту':'Выручка (до СПП)', revenue, catRevenue);
     h+=metricBlock('Выручка после СПП', revAfterSpp, byCat('revenue_after_spp'));
-    h+=metricBlock('Себестоимость', cogs, byCat('cogs'));
+    h+=metricBlock('Себестоимость', cogs, catPick('cogs','cogs'));
     h+=metricBlock('Валовая прибыль (М1)', m1, null, {pctBase:revenue, signColor:true});
 
     // ── 3. Переменные расходы МП ──
     h+=sectionRow('Переменные расходы МП', nCols);
     h+=metricBlock('Комиссия МП', commission, catCommission, {pctBase:revenue, pctBaseCat:catRevenue});
-    if(charges)h+=metricBlock('Удержание Ozon к цене продавца', charges.map(x=>x.withholding), catWithholding, {pctBase:revenue, pctBaseCat:catRevenue});
-    h+=metricBlock('Эквайринг', acquiring, byCat('acquiring_sum'), {pctBase:revenue, pctBaseCat:catRevenue});
-    h+=metricBlock('Логистика до клиента', logiTo, byCat('logistics_to'), {pctBase:revenue, pctBaseCat:catRevenue});
-    h+=metricBlock('Логистика от клиента (возвраты)', logiFrom, byCat('logistics_from'), {pctBase:revenue, pctBaseCat:catRevenue});
-    h+=metricBlock('Хранение', storage, byCat('storage'), {pctBase:revenue, pctBaseCat:catRevenue});
+    if(charges)h+=metricBlock('Удержание к цене продавца (старый расчёт)', charges.map((x,i)=>ledger[i]===undefined?x.withholding:null),
+       Object.fromEntries(catNames.map(c=>[c,catWithholding[c].map((v,i)=>ledger[i]===undefined?v:null)])), {pctBase:revenue, pctBaseCat:catRevenue});
+    h+=metricBlock('Эквайринг', acquiring, catAcquiring, {pctBase:revenue, pctBaseCat:catRevenue});
+    h+=metricBlock('Логистика до клиента', logiTo, catLogiTo, {pctBase:revenue, pctBaseCat:catRevenue});
+    h+=metricBlock('Логистика от клиента (возвраты)', logiFrom, catLogiFrom, {pctBase:revenue, pctBaseCat:catRevenue});
+    h+=metricBlock('Хранение', storage, catStorage, {pctBase:revenue, pctBaseCat:catRevenue});
     h+=metricBlock('Итого переменные расходы МП', varCostsMP, catVarCostsMP, {pctBase:revenue, pctBaseCat:catRevenue});
     h+=metricBlock('Маржинальная прибыль (М2)', m2, null, {pctBase:revenue, signColor:true});
 
     // ── 4. Продвижение ──
     h+=sectionRow('Продвижение', nCols);
-    h+=metricBlock('Реклама на МП (ДРР)', adSpend, byCat('ad_spend'), {pctBase:revenue, pctBaseCat:catRevenue});
+    h+=metricBlock('Реклама на МП (ДРР)', adSpend, catPick('ads','ad_spend'), {pctBase:revenue, pctBaseCat:catRevenue});
     h+=metricBlock('Самовыкупы', selfBuy, null, {pctBase:revenue});
     h+=metricBlock('Блогеры', bloggers, null, {pctBase:revenue});
     h+=metricBlock('Инструменты менеджера', tools, null, {pctBase:revenue});
@@ -1119,7 +1186,21 @@ function renderTable(){
     h+=metricBlock('Оборачиваемость, дн', turnoverDays, catTurnover, {fmt:'int'});
 
     h+='</table>';
-    if(charges&&charges.some(x=>x.withholding!==null)){
+    if(ledger&&ledger.some(Boolean)){
+      const until=ledger.reduce((m,r)=>r&&r.through>m?r.through:m,'');
+      h+='<div class="note">Ozon: выручка, возвраты и расходы по фактическим начислениям по '+until+
+        '. Возврат комиссии уменьшает расход. Реклама взята из начислений, без повторного списания из Performance API. Расходы без артикула входят в общий итог.</div>';
+    }
+    if(ledger&&ledger.some(r=>r&&(r.missingCost||r.missingSku))){
+      h+='<div class="note">Итог не показан там, где у части проданных или возвращённых единиц нет подтверждённой себестоимости.</div>';
+    }
+    if(wbExtras&&wbExtras.some(x=>x.withholding)){
+      h+='<div class="note">ВБ: учтены удержания без артикула за 7–13 и 14–20 декабря и хранение за 14–20 декабря. Хранение за 7–13 декабря не продублировано. Строки ПВЗ требуют отдельной сверки.</div>';
+    }
+    if(wbExtras&&wbExtras.some(x=>x.storageNeedsCheck)){
+      h+='<div class="note">По ВБ не удалось исключить пересечение источников хранения. ЧП скрыта до сверки.</div>';
+    }
+    if(charges&&charges.some((x,i)=>ledger[i]===undefined&&x.withholding!==null)){
       h+='<div class="note">Для Ozon с декабря в расходах и ЧП используется удержание к цене продавца. Комиссия из начислений показана для сверки.</div>';
     }
     if(charges&&charges.some(x=>x.expense===null)){
