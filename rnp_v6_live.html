@@ -735,51 +735,72 @@ async function loadMonthData(mp,year,month,signal){
   const last=new Date(year,month,0).getDate();
   const end=`${year}-${pad(month)}-${pad(last)}`;
   const mp_db=MP_DB[mp]||mp;
-  // PostgREST/Supabase молча режет ответ до своего серверного максимума строк (обычно 1000),
-  // даже если в URL стоит limit=5000 — при сортировке по category это тихо обрезало
-  // алфавитно последние категории (напр. "Шубы" пропадали целиком при большом месяце).
-  // Поэтому пагинируем сами через offset, пока не придёт страница короче pageSize.
-  const baseUrl=`${SB_URL}/rest/v1/v_daily_dashboard?marketplace=eq.${mp_db}&order=date,seller_article,category`;
-  const pageSize=1000;
-  let retries=0, splits=0;
-  const maxRetries=0, maxSplits=4;
-  const dayMs=86400000;
+  const pageSize=1000, dayMs=86400000;
   const isoDay=ms=>new Date(ms).toISOString().slice(0,10);
-
-  async function loadRange(lo,hi) {
+  const lo=Date.parse(start), hi=Date.parse(end);
+  const headers={apikey:SB_ANON,Authorization:`Bearer ${SB_ANON}`};
+  // Every range is paginated completely. If it times out restart only that range,
+  // never append a partial result. The smallest partition is a single day.
+  async function loadRange(a,b,category,projection){
     const rows=[];
-    for(let offset=0;;offset+=pageSize) {
-      const url=`${baseUrl}&date=gte.${isoDay(lo)}&date=lte.${isoDay(hi)}&limit=${pageSize}&offset=${offset}`;
-      let batch;
-      for(let attempt=0;;attempt++) {
-        const r=await reportFetch(url,{headers:{'apikey':SB_ANON,'Authorization':`Bearer ${SB_ANON}`}},signal);
-        if(r.ok){batch=await r.json();break;}
-        const t=await r.text();
-        let code; try{code=JSON.parse(t).code;}catch{}
-        if(r.status!==500||code!=='57014'){
-          throw new Error(`loadMonthData ${r.status}: ${t}`);
+    for(let offset=0;;offset+=pageSize){
+      if(signal?.aborted)throw new Error('Время загрузки истекло');
+      const p=new URLSearchParams({marketplace:'eq.'+mp_db,order:'date,seller_article,category',limit:String(pageSize),offset:String(offset)});
+      p.append('date','gte.'+isoDay(a));p.append('date','lte.'+isoDay(b));
+      if(category!==undefined)p.set('category',category===null?'is.null':'eq.'+category);
+      if(projection)p.set('select','category');
+      let batch,timedOut=false;
+      try{
+        const r=await reportFetch(`${SB_URL}/rest/v1/v_daily_dashboard?${p}`,{headers},signal);
+        if(r.ok)batch=await r.json();
+        else{
+          const body=await r.text();let errorCode;
+          try{errorCode=JSON.parse(body).code;}catch{}
+          if(r.status===500&&errorCode==='57014')timedOut=true;
+          else throw new Error('Ошибка чтения данных ('+r.status+')');
         }
-        if(attempt===0&&retries<maxRetries){
-          retries++;
-          await new Promise(resolve=>setTimeout(resolve,1500));
-          continue;
-        }
-        if(hi===lo||splits>=maxSplits){
-          throw new Error('База не успела загрузить все данные. Повторите чуть позже. (57014)');
-        }
-        splits++;
-        const mid=lo+Math.floor((hi-lo)/dayMs/2)*dayMs;
-        // Restart the failed date range from scratch; never append partial rows.
-        const first=await loadRange(lo,mid);
-        const second=await loadRange(mid+dayMs,hi);
-        return first.concat(second);
+      }catch(e){
+        if(!signal?.aborted&&e.name==='TimeoutError')timedOut=true;
+        else throw e;
       }
-      for(const row of batch)rows.push(row);
+      if(timedOut){
+        if(a===b)throw new Error('Таймаут БД для '+isoDay(a)+(category===undefined?'':' ('+(category||'без категории')+')')+' (57014)');
+        const mid=a+Math.floor((b-a)/dayMs/2)*dayMs;
+        return (await loadRange(a,mid,category,projection)).concat(await loadRange(mid+dayMs,b,category,projection));
+      }
+      if(!Array.isArray(batch))throw new Error('Некорректный ответ базы');
+      rows.push(...batch);
       if(batch.length<pageSize)return rows;
     }
   }
-  const all=await loadRange(Date.parse(start),Date.parse(end));
-  // Sort locally before grouping; the API serves pages in date order.
+  let all;
+  if(mp==='oz'){
+    // Discover all categories in the exact requested month, including null/empty.
+    // Read the light projection first, then load full rows by category with concurrency=2.
+    // The projected counts are a completeness check, not an estimate.
+    const expected=new Map();
+    const projection=await loadRange(lo,hi,undefined,true);
+    for(const row of projection)expected.set(row.category,(expected.get(row.category)||0)+1);
+    const groups=[...expected.entries()].sort((a,b)=>b[1]-a[1]);
+    const results=new Array(groups.length);
+    let next=0;
+    async function worker(){
+      for(;;){
+        const index=next++;
+        if(index>=groups.length)return;
+        const [category,count]=groups[index];
+        const rows=await loadRange(lo,hi,category,false);
+        if(rows.length!==count||rows.some(r=>r.category!==category))
+          throw new Error('Данные Ozon изменились во время загрузки. Повторите обновление.');
+        results[index]=rows;
+      }
+    }
+    await Promise.all([worker(),worker()]);
+    all=results.flat();
+    if(all.length!==projection.length)throw new Error('Не все категории Ozon загружены');
+  }else{
+    all=await loadRange(lo,hi,undefined,false);
+  }
   const collator=new Intl.Collator('ru');
   const cmp=(a,b)=>a===b?0:a==null?1:b==null?-1:collator.compare(a,b)||(a<b?-1:1);
   all.sort((a,b)=>cmp(a.category,b.category)||cmp(a.seller_article,b.seller_article)||cmp(a.date,b.date));
@@ -1483,7 +1504,7 @@ async function reloadData(){
   const req=++reportRequest;
   if(reportController)reportController.abort();
   const controller=reportController=new AbortController();
-  const timer=setTimeout(()=>controller.abort(),75000);
+  const timer=setTimeout(()=>controller.abort(),CMP==='oz'?90000:75000);
   const signal=controller.signal;
   const mp=CMP, year=CYEAR, monthNo=CMONTH;
   const isCurrent=()=>req===reportRequest&&mp===CMP&&year===CYEAR&&monthNo===CMONTH;
@@ -1520,6 +1541,10 @@ async function reloadData(){
   } catch(e) {
     if(!isCurrent())return;
     console.error('reloadData error:', e);
+    DATA[mp]=null;
+    document.getElementById('kstrip').replaceChildren();
+    const breakdown=document.getElementById('kpi-breakdown');
+    breakdown.replaceChildren();breakdown.classList.add('hidden');
     const container=document.getElementById('tbl-container');
     const notice=document.createElement('p');
     notice.style.cssText='padding:20px;color:#e24b4a;font-size:12px';
@@ -1580,8 +1605,18 @@ function togglePinMP(){
   setStartMP(getStartMP()===CMP?null:CMP);
   updatePinUI();
 }
+function clearReportDisplay(){
+  reportRequest++;if(reportController)reportController.abort();
+  document.getElementById('kstrip').replaceChildren();
+  const box=document.getElementById('kpi-breakdown');
+  box.replaceChildren();box.classList.add('hidden');
+  document.getElementById('tbl-container').textContent='Загрузка данных выбранного периода...';
+  document.getElementById('ozon-settlement-note').hidden=true;
+}
 async function sMP(m){
-  CMP=m;
+  if(CMP===m&&DATA[m])return;
+  clearReportDisplay();
+  CMP=m;DATA[m]=null;
   applyMPTabs(m);
   try{
     await populateMonthSel();
@@ -1594,7 +1629,7 @@ async function sMP(m){
 }
 async function sMonth(v){
   const[y,mo]=v.split('-').map(Number);
-  CYEAR=y;CMONTH=mo;DATA[CMP]=null;
+  clearReportDisplay();CYEAR=y;CMONTH=mo;DATA[CMP]=null;
   // Перечитываем правила видимости (могли измениться в article_settings.html)
   await loadVisibilityRules();
   await loadComments();
