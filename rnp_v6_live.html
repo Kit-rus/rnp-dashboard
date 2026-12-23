@@ -722,7 +722,13 @@ function lamodaMonthRows(year,month){
   return lamodaRows(`${year}-${pad(month)}-01`,`${year}-${pad(month)}-${pad(new Date(year,month,0).getDate())}`);
 }
 
-async function loadMonthData(mp,year,month){
+// Bounded reads: a stuck network request must not lock the report indefinitely.
+function reportFetch(url, options={}, signal){
+  const timeout=AbortSignal.timeout(15000);
+  return fetch(url,{...options,signal:signal?AbortSignal.any([signal,timeout]):timeout});
+}
+
+async function loadMonthData(mp,year,month,signal){
   if(mp==='lm')return lamodaMonthRows(year,month);
   const pad=n=>String(n).padStart(2,'0');
   const start=`${year}-${pad(month)}-01`;
@@ -736,7 +742,7 @@ async function loadMonthData(mp,year,month){
   const baseUrl=`${SB_URL}/rest/v1/v_daily_dashboard?marketplace=eq.${mp_db}&order=date,seller_article,category`;
   const pageSize=1000;
   let retries=0, splits=0;
-  const maxRetries=2, maxSplits=4;
+  const maxRetries=0, maxSplits=4;
   const dayMs=86400000;
   const isoDay=ms=>new Date(ms).toISOString().slice(0,10);
 
@@ -746,7 +752,7 @@ async function loadMonthData(mp,year,month){
       const url=`${baseUrl}&date=gte.${isoDay(lo)}&date=lte.${isoDay(hi)}&limit=${pageSize}&offset=${offset}`;
       let batch;
       for(let attempt=0;;attempt++) {
-        const r=await fetch(url,{headers:{'apikey':SB_ANON,'Authorization':`Bearer ${SB_ANON}`}});
+        const r=await reportFetch(url,{headers:{'apikey':SB_ANON,'Authorization':`Bearer ${SB_ANON}`}},signal);
         if(r.ok){batch=await r.json();break;}
         const t=await r.text();
         let code; try{code=JSON.parse(t).code;}catch{}
@@ -758,7 +764,7 @@ async function loadMonthData(mp,year,month){
           await new Promise(resolve=>setTimeout(resolve,1500));
           continue;
         }
-        if(hi-lo<3*dayMs||splits>=maxSplits){
+        if(hi===lo||splits>=maxSplits){
           throw new Error('База не успела загрузить все данные. Повторите чуть позже. (57014)');
         }
         splits++;
@@ -777,11 +783,11 @@ async function loadMonthData(mp,year,month){
   const collator=new Intl.Collator('ru');
   const cmp=(a,b)=>a===b?0:a==null?1:b==null?-1:collator.compare(a,b)||(a<b?-1:1);
   all.sort((a,b)=>cmp(a.category,b.category)||cmp(a.seller_article,b.seller_article)||cmp(a.date,b.date));
-  return addStockRows(all,mp_db,start,end);
+  return addStockRows(all,mp_db,start,end,signal);
 }
 
 // Вьюха возвращает остаток только на датах, где есть строка daily_metrics.
-async function addStockRows(rows,marketplace,start,end){
+async function addStockRows(rows,marketplace,start,end,signal){
   const key=(article,date)=>JSON.stringify([article,date]);
   const existing=new Map(rows.map(r=>[key(r.seller_article,r.date),r]));
   const stock=new Map();
@@ -791,9 +797,9 @@ async function addStockRows(rows,marketplace,start,end){
   const pageSize=1000;
   let latestDate='';
   for(let offset=0;;offset+=pageSize){
-    const response=await fetch(`${url}&limit=${pageSize}&offset=${offset}`,{
+    const response=await reportFetch(`${url}&limit=${pageSize}&offset=${offset}`,{
       headers:{apikey:SB_ANON,Authorization:`Bearer ${authToken()}`},
-    });
+    },signal);
     if(!response.ok)throw new Error(`Не удалось загрузить остатки (${response.status})`);
     const batch=await response.json();
     for(const snapshot of batch){
@@ -827,7 +833,7 @@ async function loadVisibilityRules(){
   try{
     // Загружаем article_visibility с джойном к articles (seller_article + marketplace)
     const url=`${SB_URL}/rest/v1/article_visibility?select=last_visible_year,last_visible_month,articles(seller_article,marketplace)&limit=2000`;
-    const r=await fetch(url,{headers:{'apikey':SB_ANON,'Authorization':`Bearer ${SB_ANON}`}});
+    const r=await reportFetch(url,{headers:{'apikey':SB_ANON,'Authorization':`Bearer ${SB_ANON}`}});
     if(!r.ok)return;
     const data=await r.json();
     VIS_RULES={};
@@ -860,7 +866,7 @@ const ckey=(mp,name)=>mp+'|'+name;
 async function loadComments(){
   try{
     const url=`${SB_URL}/rest/v1/article_comments?select=id,article_id,comment,articles(seller_article,marketplace,name)&limit=5000`;
-    const r=await fetch(url,{headers:{'apikey':SB_ANON,'Authorization':`Bearer ${authToken()}`}});
+    const r=await reportFetch(url,{headers:{'apikey':SB_ANON,'Authorization':`Bearer ${authToken()}`}});
     if(!r.ok)return;
     const data=await r.json();
     COMMENTS={};
@@ -1034,32 +1040,12 @@ function isArticleVisible(art){
 async function loadAvailableMonths(mp){
   if(mp==='lm')return lamodaMonths();
   const mp_db=MP_DB[mp]||mp;
-  // Supabase REST жёстко режет ЛЮБОЙ ответ до 1000 строк на сервере (PostgREST
-  // db-max-rows) — параметр limit=... в URL его НЕ переопределяет. Реальный баг:
-  // у OZON под 1000 строк (по датам, article-в-день) — это всего 3-4 последних
-  // дня, до прошлых месяцев список физически не доходил (селектор показывал
-  // только сентябрь). Раньше пробовали поднять limit — не помогло, кэп серверный.
-  // Фикс: постранично собираем даты через order=date.desc + Range, пока не
-  // упрёмся в конец данных или в разумный потолок страниц.
-  const seen=new Set();
-  const months=[];
-  let offset=0;
-  const PAGE=1000, MAX_PAGES=40;
-  for(let page=0; page<MAX_PAGES; page++){
-    const url=`${SB_URL}/rest/v1/v_daily_dashboard?marketplace=eq.${mp_db}&select=date&order=date.desc`;
-    const r=await fetch(url,{headers:{'apikey':SB_ANON,'Authorization':`Bearer ${SB_ANON}`,'Range':`${offset}-${offset+PAGE-1}`}});
-    if(!r.ok)break;
-    const data=await r.json();
-    if(!data||!data.length)break;
-    for(const row of data){
-      const d=new Date(row.date+'T00:00:00');
-      const key=`${d.getFullYear()}-${d.getMonth()+1}`;
-      if(!seen.has(key)){seen.add(key);months.push({year:d.getFullYear(),month:d.getMonth()+1});}
-    }
-    if(data.length<PAGE)break; // дошли до конца данных
-    offset+=PAGE;
-  }
-  return months;
+  const url=`${SB_URL}/rest/v1/v_monthly_kpi?marketplace=eq.${mp_db}&select=month&order=month.desc`;
+  const r=await reportFetch(url,{headers:{apikey:SB_ANON,Authorization:`Bearer ${SB_ANON}`}});
+  if(!r.ok)throw new Error('Не удалось получить список месяцев ('+r.status+')');
+  const data=await r.json();
+  if(!Array.isArray(data))throw new Error('Некорректный список месяцев');
+  return data.map(({month})=>({year:Number(month.slice(0,4)),month:Number(month.slice(5,7))}));
 }
 
 // ─── Data transform ───────────────────────────────────────────
@@ -1416,7 +1402,7 @@ function buildKPI(rows,mp){
 
 // Переходы в карточку (daily_metrics.card_visits) — отдельной лёгкой вьюхой v_card_visits (migration_card_visits.sql).
 // Необязательны: если вьюхи/данных нет — блок «Органика» по кликам просто покажет «—», остальное работает как раньше.
-async function attachCardVisits(rows,mp,year,month){
+async function attachCardVisits(rows,mp,year,month,signal){
   if(mp==='lm')return; // у Lamoda нет переходов в карточку
   try{
     const pad=n=>String(n).padStart(2,'0');
@@ -1424,7 +1410,7 @@ async function attachCardVisits(rows,mp,year,month){
     const mpDb=MP_DB[mp]||mp, map={};
     for(let off=0;;off+=1000){
       const url=`${SB_URL}/rest/v1/v_card_visits?marketplace=eq.${mpDb}&date=gte.${start}&date=lte.${end}&order=seller_article,date&limit=1000&offset=${off}`;
-      const r=await fetch(url,{headers:{'apikey':SB_ANON,'Authorization':`Bearer ${SB_ANON}`}});
+      const r=await reportFetch(url,{headers:{'apikey':SB_ANON,'Authorization':`Bearer ${SB_ANON}`}},signal);
       if(!r.ok)return;
       const b=await r.json();
       for(const x of b)map[x.seller_article+'|'+x.date]=x.card_visits;
@@ -1436,7 +1422,7 @@ async function attachCardVisits(rows,mp,year,month){
 
 const OZON_SETTLEMENT_START='2026-12-01';
 
-async function applyOzonSettlements(rows,start,end){
+async function applyOzonSettlements(rows,start,end,signal){
   if(end<OZON_SETTLEMENT_START||!rows.length)return 0;
   const first=start>OZON_SETTLEMENT_START?start:OZON_SETTLEMENT_START;
   const key=(article,date)=>JSON.stringify([article,date]);
@@ -1447,9 +1433,9 @@ async function applyOzonSettlements(rows,start,end){
     `&date=gte.${first}&date=lte.${end}&source=neq.api_dup&transaction_type=in.(Продажа,Возврат)&order=id`;
   const pageSize=1000;
   for(let offset=0;;offset+=pageSize){
-    const r=await fetch(`${url}&limit=${pageSize}&offset=${offset}`,{
+    const r=await reportFetch(`${url}&limit=${pageSize}&offset=${offset}`,{
       headers:{apikey:SB_ANON,Authorization:`Bearer ${authToken()}`},
-    });
+    },signal);
     if(!r.ok)throw new Error(`Не удалось загрузить начисления Ozon (${r.status})`);
     const batch=await r.json();
     for(const entry of batch){
@@ -1492,23 +1478,36 @@ async function applyOzonSettlements(rows,start,end){
   return incomplete;
 }
 
+let reportRequest=0, reportController=null;
 async function reloadData(){
+  const req=++reportRequest;
+  if(reportController)reportController.abort();
+  const controller=reportController=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),75000);
+  const signal=controller.signal;
+  const mp=CMP, year=CYEAR, monthNo=CMONTH;
+  const isCurrent=()=>req===reportRequest&&mp===CMP&&year===CYEAR&&monthNo===CMONTH;
   showLoading(true);
   const settlementNote=document.getElementById('ozon-settlement-note');
   settlementNote.hidden=true;
   try {
-    const rows=await loadMonthData(CMP,CYEAR,CMONTH);
-    await attachCardVisits(rows,CMP,CYEAR,CMONTH);
-    const month=`${CYEAR}-${String(CMONTH).padStart(2,'0')}`;
-    if(CMP==='oz'&&month>=OZON_SETTLEMENT_START.slice(0,7)){
-      const end=`${month}-${new Date(CYEAR,CMONTH,0).getDate()}`;
-      const incomplete=await applyOzonSettlements(rows,`${month}-01`,end);
+    const rows=await loadMonthData(mp,year,monthNo,signal);
+    await attachCardVisits(rows,mp,year,monthNo,signal);
+    if(!isCurrent())return;
+    if(signal.aborted)throw new Error('Превышено время загрузки. Обновите страницу для повторной попытки.');
+    const month=`${year}-${String(monthNo).padStart(2,'0')}`;
+    if(mp==='oz'&&month>=OZON_SETTLEMENT_START.slice(0,7)){
+      const end=`${month}-${new Date(year,monthNo,0).getDate()}`;
+      const incomplete=await applyOzonSettlements(rows,`${month}-01`,end,signal);
+      if(!isCurrent())return;
       const missingCosts=rows.reduce((sum,r)=>sum+(!Number(r.cogs)&&r.confirmed_qty>0?Number(r.confirmed_qty):0),0);
       settlementNote.textContent='Комиссия Ozon приведена к цене продавца по данным о выплате.'+
         (incomplete?` Есть начисления без полной разбивки (${incomplete}). ЧП предварительная.`:'')+
         (missingCosts?` По ${missingCosts} ед. нет себестоимости. ЧП предварительная.`:'');
       settlementNote.hidden=false;
     }
+    if(!isCurrent())return;
+    if(signal.aborted)throw new Error('Превышено время загрузки. Обновите страницу для повторной попытки.');
     console.log(`reloadData: got ${rows.length} rows`);
     const mpColor={wb:'#CB11AB',oz:'#005bff',lm:'#2b2b2b'}[CMP]||'#005bff';
     DATA[CMP]=rows.length?{
@@ -1519,11 +1518,16 @@ async function reloadData(){
     }:{color:mpColor,days:[],kpi:[],articles:[]};
     render();
   } catch(e) {
+    if(!isCurrent())return;
     console.error('reloadData error:', e);
-    document.getElementById('tbl-container').innerHTML=
-      `<p style="padding:20px;color:#e24b4a;font-size:12px">Ошибка загрузки: ${e.message}</p>`;
+    const container=document.getElementById('tbl-container');
+    const notice=document.createElement('p');
+    notice.style.cssText='padding:20px;color:#e24b4a;font-size:12px';
+    notice.textContent='Ошибка загрузки: '+(signal.aborted||e.name==='TimeoutError'?'превышено время ожидания. Обновите страницу.':e.message);
+    container.replaceChildren(notice);
   } finally {
-    showLoading(false);
+    clearTimeout(timer);
+    if(req===reportRequest){reportController=null;showLoading(false);}
   }
 }
 
@@ -1579,8 +1583,14 @@ function togglePinMP(){
 async function sMP(m){
   CMP=m;
   applyMPTabs(m);
-  await populateMonthSel();
-  await reloadData();
+  try{
+    await populateMonthSel();
+    await reloadData();
+  }catch(e){
+    const container=document.getElementById('tbl-container');
+    const p=document.createElement('p');p.style.cssText='padding:20px;color:#e24b4a;font-size:12px';
+    p.textContent='Ошибка: '+e.message;container.replaceChildren(p);showLoading(false);
+  }
 }
 async function sMonth(v){
   const[y,mo]=v.split('-').map(Number);
@@ -3052,55 +3062,72 @@ function applyRoleGating(session){
 let CURRENT_SESSION=null;
 function authToken(){return CURRENT_SESSION?.access_token||SB_ANON;}
 
-let _initing=false, _startApplied=false;
-async function initApp(session){
-  if(_initing)return;
+let _initing=false, _startApplied=false, _loadedUserId=null, _authEpoch=0;
+async function initApp(session,epoch){
+  if(_initing||epoch!==_authEpoch)return;
   _initing=true;
-  CURRENT_SESSION=session;
-  applyRoleGating(session);
-  document.getElementById('login-overlay').style.display='none';
-  document.getElementById('app').style.display='block';
+  const uid=session.user.id;
   try{
-    // Закреплённую вкладку применяем только при первой инициализации страницы: initApp зовётся
-    // и при обновлении токена сессии — тогда нельзя сбрасывать вкладку, на которую человек
-    // переключился вручную.
     if(!_startApplied){
       _startApplied=true;
       const pinnedMP=getStartMP();
       if(pinnedMP&&pinnedMP!==CMP)CMP=pinnedMP;
     }
     applyMPTabs(CMP);
-    await Promise.all([
-      populateMonthSel(),
-      loadVisibilityRules(),
-      loadComments(),
-    ]);
+    await Promise.all([populateMonthSel(),loadVisibilityRules(),loadComments()]);
+    if(epoch!==_authEpoch||CURRENT_SESSION?.user?.id!==uid)return;
     await reloadData();
+    if(epoch===_authEpoch)_loadedUserId=uid;
   }catch(e){
+    if(epoch!==_authEpoch)return;
     console.error('initApp error:',e);
-    document.getElementById('tbl-container').innerHTML=
-      `<p style="padding:20px;color:#e24b4a;font-size:12px">Ошибка: ${e.message}</p>`;
+    const container=document.getElementById('tbl-container');
+    const notice=document.createElement('p');
+    notice.style.cssText='padding:20px;color:#e24b4a;font-size:12px';
+    notice.textContent='Ошибка: '+e.message;
+    container.replaceChildren(notice);
     showLoading(false);
+  }finally{
+    _initing=false;
+    // If account changed while the prior initialization was pending, open only the new account.
+    if(CURRENT_SESSION&&epoch!==_authEpoch){
+      const nextEpoch=_authEpoch;
+      setTimeout(()=>{if(CURRENT_SESSION&&nextEpoch===_authEpoch)initApp(CURRENT_SESSION,nextEpoch);},0);
+    }
   }
-  _initing=false;
 }
 
-sb.auth.onAuthStateChange(async(event,session)=>{
-  if(session){
-    await initApp(session);
-  }else{
-    CURRENT_SESSION=null;
+sb.auth.onAuthStateChange((event,session)=>{
+  const prior=CURRENT_SESSION?.user?.id||null;
+  const next=session?.user?.id||null;
+  CURRENT_SESSION=session||null;
+  if(!next){
+    _authEpoch++;_loadedUserId=null;_startApplied=false;
+    reportRequest++;if(reportController)reportController.abort();
+    DATA={wb:null,oz:null,lm:null};COMMENTS={};VIS_RULES={};
+    document.getElementById('tbl-container').replaceChildren();
+    showLoading(false);
     document.getElementById('login-overlay').style.display='flex';
     document.getElementById('app').style.display='none';
+    return;
   }
+  applyRoleGating(session);
+  document.getElementById('login-overlay').style.display='none';
+  document.getElementById('app').style.display='block';
+  if(prior!==next){
+    _authEpoch++;_loadedUserId=null;_startApplied=false;
+    reportRequest++;if(reportController)reportController.abort();
+    DATA={wb:null,oz:null,lm:null};COMMENTS={};VIS_RULES={};
+    document.getElementById('tbl-container').replaceChildren();
+  }
+  // TOKEN_REFRESHED and repeated SIGNED_IN only update CURRENT_SESSION;
+  // no new table render, no repeated auth lock, no loading overlay.
+  if(_loadedUserId===next||_initing)return;
+  const epoch=_authEpoch;
+  setTimeout(()=>{
+    if(CURRENT_SESSION?.user?.id===next&&epoch===_authEpoch&&_loadedUserId!==next)initApp(CURRENT_SESSION,epoch);
+  },0);
 });
-
-// Принудительная проверка сессии при загрузке страницы
-(async()=>{
-  const {data:{session}}=await sb.auth.getSession();
-  console.log('initial session:', !!session);
-  if(session) await initApp(session);
-})();
 </script>
 </body>
 </html>
