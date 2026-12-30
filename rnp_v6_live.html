@@ -1467,6 +1467,7 @@ function buildKPI(rows,mp){
     }
   }
   const npRatio=totalGross>0?Math.min(revenue/totalGross,1):1;
+  const displayedCogs=mp==='lm'?realCogs:cogs;
   const np=realCogs>0&&revenue>0?revenue-realCogs-spend-(totalComm+totalAcq+totalLogi)*npRatio:null;
   const npPct=np!==null&&revenue>0?(np/revenue*100).toFixed(1):null;
 
@@ -1573,7 +1574,7 @@ function buildKPI(rows,mp){
     {l:'Выкупаемость', v:buyoutPct.toFixed(1)+'%', plan:null,                                  pct:null,                 dev:null,                                                  inv:false,
      expand:{byCat:buyoutByCat, byModel:buyoutByModel}},
     {l:'Выручка',      v:Nf(revenue),              plan:planRev>0?Nf(planRev):null,            pct:pc(revenue,planRev),  dev:fdev(dev(revenue,planRev),v=>Nf(Math.abs(v))+(v<0?'':'')), inv:false},
-    {l:'Себестоимость',v:cogs>0?Nf(cogs)+'₽':'—', plan:null,                                  pct:null,                 dev:null,                                                  inv:false},
+    {l:'Себестоимость',v:displayedCogs>0?Nf(displayedCogs)+'₽':'—', plan:null,                                  pct:null,                 dev:null,                                                  inv:false},
     {l:'ЧП',           v:np!==null?Nf(np)+'₽'+(npPct?' ('+npPct+'%)':''):'—',
      plan:planNp!==null?Nf(planNp)+'₽':null,
      pct:(np!==null&&planNp>0)?Math.round(np/planNp*100):null,
